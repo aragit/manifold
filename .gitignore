@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.cache/
+.env
+.venv/
+venv/
+*.egg-info/
+.DS_Store
+# regenerable local demo DB (document rebuild instead of committing if large)
+demo_ui/demo.db
+# optional: ignore very large raw extracts if present
+# *.csv.gz
