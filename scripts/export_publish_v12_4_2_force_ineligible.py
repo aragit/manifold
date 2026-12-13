@@ -26,6 +26,114 @@ if SCRIPT_DIR not in sys.path:
 
 BASE = "/home/mobius/drug_dupp_03"
 
+from drug_eval.policy import is_search_visible, should_show_naming_warning  # noqa: E402
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# VALIDITY HELPERS
+# ═══════════════════════════════════════════════════════════════════════════
+
+NON_DRUG_REASON_KEYWORDS = frozenset({
+    "cosmetic",
+    "supplement",
+    "cleaning",
+    "food",
+    "device",
+})
+
+
+def is_valid_concept_display(dn: str) -> bool:
+    """Check if a concept display name is grammatically valid.
+
+    Checks:
+    - Balanced parentheses
+    - No duplicated consecutive token pairs (e.g. FUMARATE / FUMARATE)
+    - No repeated-token consecutive patterns (e.g. MAGNESIUM) / MAGNESIUM)
+    """
+    if dn.count("(") != dn.count(")"):
+        return False
+    # Pattern: duplicated token pair (word / word or word) / word)
+    if re.search(r"\b([A-Z]{3,})\s*/\s*\1\b", dn):
+        return False
+    # Pattern: MAGNESIUM) / MAGNESIUM) or similar — closing paren repeated
+    if re.search(r"\)\s*/\s*\)", dn):
+        return False
+    # Pattern: word / word / word (truncated unit after slash)
+    if re.search(r"\d+(?:\.\d+)?\s*mg\s*/\s*\d+(?:\.\d+)?\s*/\s\d+(?:\.\d+)?", dn):
+        return False
+    # Pattern: FUMARATE / FUMARATE or VALSARTAN / VALSARTAN
+    if re.search(r"\b(FUMARATE|VALSARTAN)\s*/\s\1\b", dn):
+        return False
+    return True
+
+
+def has_resolvable_variant(variants_for_concept: list) -> bool:
+    """Return True if at least one variant has a valid coverage_status.
+
+    Valid coverage_status values (mapped from Persian):
+      ""  — blank / not declared
+      "0" — code 0 unspecified
+      "1" — under coverage
+      "2" — without coverage
+    """
+    valid_codes = {"", "0", "1", "2"}
+    for v in variants_for_concept:
+        cov = (v.get("coverage_status") or "").strip()
+        # Normalize Persian coverage status codes
+        if cov == "خالی (تأمین اعلام نکرده)":
+            norm = ""
+        elif cov == "کد ۰":
+            norm = "0"
+        elif cov == "تحت_pose":
+            norm = "1"
+        elif cov == "بدون_pose":
+            norm = "2"
+        else:
+            # Also accept English values
+            norm = cov
+        if norm in valid_codes:
+            return True
+    return False
+
+
+def compute_in_scope(reason: str) -> bool:
+    """Determine in_scope from the non_drug_review_required_reason.
+
+    drug / vaccine / radiopharm  → True
+    cosmetic / supplement / cleaning / food / device  → False
+    """
+    if not reason:
+        return True
+    reason_lower = reason.lower()
+    if any(kw in reason_lower for kw in NON_DRUG_REASON_KEYWORDS):
+        return False
+    return True
+
+
+def compute_naming_ok(display_name: str) -> bool:
+    """Return True if the display name is naming-ok.
+
+    Applies is_valid_concept_display AND checks that required fields
+    (strength, form, route) are present where applicable.
+    """
+    if not is_valid_concept_display(display_name):
+        return False
+    # Check that strength is present where form requires it
+    # Heuristic: if the display name contains a form keyword,
+    # it should also contain a strength token
+    form_keywords = {"TABLET", "CAPSULE", "INJECTION", "SYRUP", "CREAM", "OINTMENT",
+                     "INHALER", "SUSPENSION", "SOLUTION", "EYE DROPS", "EAR DROPS",
+                     "TOPICAL", "RECTAL", "ORAL"}
+    has_form = any(form in display_name.upper() for form in form_keywords)
+    if has_form:
+        # strength must be present
+        has_strength = bool(re.search(r"\d+(?:\.\d+)?\s*mg", display_name, re.IGNORECASE)
+                        or re.search(r"\b\d+\s*g\b", display_name, re.IGNORECASE)
+                        or re.search(r"\b\d+\.\d+\s*g\b", display_name, re.IGNORECASE))
+        if not has_strength:
+            return False
+    return True
+
 
 # ══════════════════════════════════════════════════════════════════════════
 # BROKEN PATTERN GATE
@@ -150,9 +258,30 @@ def main():
     print(f"  Forced ineligible: {forced}")
     print(f"  Already ineligible: {already_false}")
 
+    # ═══════════════════════════════════════════════════════════════════════════
+    # COMPUTE NEW COLUMNS: in_scope, naming_ok, has_resolvable_variant
+    # ═══════════════════════════════════════════════════════════════════════════
+
+    for cid, c in concepts.items():
+        dn = c.get("display_name", "") or ""
+        reason = c.get("non_drug_review_required_reason", "") or ""
+
+        c["in_scope"] = "True" if compute_in_scope(reason) else "False"
+        c["naming_ok"] = "True" if compute_naming_ok(dn) else "False"
+
+        # gather all variant rows for this concept
+        variants_for_cid = [
+            v for v in variants.values()
+            if v.get("stable_clinical_concept_id") == cid
+        ]
+        c["has_resolvable_variant"] = "True" if has_resolvable_variant(
+            variants_for_cid
+        ) else "False"
+
     # ══════════════════════════════════════════════════════════════════════════
     # PROPAGATE to variants
     # ══════════════════════════════════════════════════════════════════════════
+
 
     print("\n--- Propagate to variants ---")
     for ws, v in variants.items():
@@ -230,10 +359,18 @@ def main():
     # WRITE OUTPUT FILES
     # ══════════════════════════════════════════════════════════════════════════
 
+# Derive search_eligible from in_scope + has_resolvable_variant
+    for cid in sorted(concepts.keys()):
+        c = concepts[cid]
+        in_scope_val = c.get("in_scope", "False") == "True"
+        has_resolvable_val = c.get("has_resolvable_variant", "False") == "True"
+        c["search_eligible"] = "True" if is_search_visible(in_scope_val, has_resolvable_val) else "False"
+
     # 1. doctor_search_concepts_v12_4_2.csv
     concept_fieldnames = [
         "stable_clinical_concept_id", "display_name", "display_name_source",
         "naming_quality", "n_variants", "search_eligible",
+        "in_scope", "naming_ok", "has_resolvable_variant",
         "rx_standard_naming_review", "rx_standard_naming_review_reason",
         "non_drug_review_required", "non_drug_review_required_reason",
     ]
@@ -317,7 +454,29 @@ def main():
         for row in audit_rows:
             w.writerow(row)
 
-    # ═════════════════════════════════════════════════════════════════════════
+    # ══════════════════════════════════════════════════════════════════════════
+    # INVARIANT CHECK
+    # ═══════════════════════════════════════════════════════════════════════════
+
+    invariant_fail = False
+    for cid in sorted(concepts.keys()):
+        c = concepts[cid]
+        se = c.get("search_eligible", "False")
+        is_true = se == "True"
+        expected = c.get("in_scope", "False") == "True" and c.get("has_resolvable_variant", "False") == "True"
+        expected = "True" if expected else "False"
+        if is_true != (expected == "True"):
+            print(
+                f"INVARIANT FAIL: concept {cid} search_eligible={se} "
+                f"in_scope={c.get('in_scope','False')} has_resolvable_variant={c.get('has_resolvable_variant','False')}",
+                file=sys.stderr,
+            )
+            invariant_fail = True
+
+    if invariant_fail:
+        sys.exit(1)
+
+    # ══════════════════════════════════════════════════════════════════════════
     # SUMMARY & REPORT
     # ═══════════════════════════════════════════════════════════════════════════
 
