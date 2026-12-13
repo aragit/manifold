@@ -2,7 +2,7 @@
 
 import pandas as pd
 import pytest
-from src.drug_norm.graph_resolution import (
+from drug_norm.graph_resolution import (
     _pair_weight,
     build_clusters,
     generate_edges,
