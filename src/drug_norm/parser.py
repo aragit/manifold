@@ -15,7 +15,7 @@ from .constants import (
     ROUTE_RE,
     SALT_WORDS,
 )
-from .text_norm import clean_name
+from .text_norm import clean_name, fnum
 from .units import split_strength_and_pack
 
 
@@ -159,6 +159,39 @@ def parse_name(raw):
             "strength": None, "pack": None, "strength_raw": None, "pack_raw": None,
             "first_qty_pos": None, "flags": [],
         }
+    # FIX: Gram/kg units (e.g. "1 g", "5 kg") are frequently treated as product
+    # sizes by split_strength_and_pack instead of strengths. Fallback extraction
+    # for standalone quantity+unit patterns in head or tail text.
+    if not sp["strength"] and (head or tail):
+        from .units import _unit_info
+
+        # Match quantity+unit: number + optional whitespace + unit (g, G, kg, KG).
+        # Alternation order matters: kg|KG tried before g|G to avoid prefix matches.
+        pattern = r'(\d+(?:\.\d+)?)\s*(?:kg|KG|g|G)(?![a-zA-Z0-9])'
+        m_head = re.search(pattern, head) if head else None
+        m_tail = re.search(pattern, tail) if tail else None
+        m = m_head or m_tail
+        if m:
+            value = fnum(m.group(1))
+            # The unit text is everything after the number and whitespace
+            unit_text = m.group(0)[len(m.group(1))+1:].strip()  # skip number + space
+            info = _unit_info(unit_text.upper())
+            if info:
+                strength_in = "head" if m_head else "tail"
+                sp = {
+                    "strength": {
+                        "strengths": [(value, info[0])],
+                        "per": None,
+                        "conc_mg_per_ml": None,
+                        "kind": "single",
+                        "flags": [],
+                    },
+                    "pack": None,
+                    "strength_raw": m.group(0),
+                    "pack_raw": None,
+                    "first_qty_pos": m.start(),
+                    "flags": [],
+                }
     pack = sp_head["pack"] or sp_tail["pack"]
     out["flags"] += sp_head.get("flags", []) + sp_tail.get("flags", [])
     if sp["strength"]:

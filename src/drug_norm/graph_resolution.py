@@ -16,8 +16,7 @@ W2_L2_EXACT = 0.98
 W3_L2_SYNONYM = 0.95
 W4_ING_FORM_STRENGTH = 0.85
 W5_PACK_SIZE = 0.90
-W6_DIFFERENT_STRENGTH = 0.80
-W7_BRAND_PREFIX = 0.75
+W6_BRAND_PREFIX = 0.75
 
 WEIGHT_METHODS = {
     W1_GCODE: "W1_gSrvCode",
@@ -25,8 +24,7 @@ WEIGHT_METHODS = {
     W3_L2_SYNONYM: "W3_Synonym_L2_Signature",
     W4_ING_FORM_STRENGTH: "W4_Ingredient_Form_Strength",
     W5_PACK_SIZE: "W5_Pack_Size",
-    W6_DIFFERENT_STRENGTH: "W6_Different_Strength",
-    W7_BRAND_PREFIX: "W7_Brand_Prefix",
+    W6_BRAND_PREFIX: "W6_Brand_Prefix",
 }
 
 _NAME_COLUMNS = ("name", "name_raw", "raw_tamin_name", "preferred_name", "name_clean", "_name")
@@ -111,8 +109,10 @@ def strength_within_tolerance(a, b, tolerance=0.05):
 def _ingredient_tuple(value):
     if _is_missing(value):
         return ()
-    base, _full, _salts = split_ingredients(str(value))
-    return tuple(sorted({item for item in base if item}))
+    base, _full, salts = split_ingredients(str(value))
+    items = {item for item in base if item}
+    items.update({item for item in salts if item})
+    return tuple(sorted(items))
 
 
 def _molecule_ingredients(ingredients):
@@ -271,6 +271,16 @@ def _pair_weight(row_a, row_b):
     same_form = bool(row_a["_form_base"]) and row_a["_form_base"] == row_b["_form_base"]
     same_route = bool(row_a["_route"]) and row_a["_route"] == row_b["_route"]
 
+    # Hard gate: strength must match exactly (or both be empty for UNSPECIFIED bucket)
+    strength_a = row_a["_strength"] or row_a["_pack_as_strength"]
+    strength_b = row_b["_strength"] or row_b["_pack_as_strength"]
+    if not _strength_keys_match(strength_a, strength_b):
+        return None
+
+    # Hard gate: salt must match after synonym resolution
+    if not _salt_keys_match(row_a, row_b):
+        return None
+
     if (
         same_ingredients
         and same_form
@@ -284,8 +294,6 @@ def _pair_weight(row_a, row_b):
     ):
         return W5_PACK_SIZE
 
-    strength_a = row_a["_strength"] or row_a["_pack_as_strength"]
-    strength_b = row_b["_strength"] or row_b["_pack_as_strength"]
     if (
         same_ingredients
         and same_form
@@ -300,16 +308,6 @@ def _pair_weight(row_a, row_b):
         same_molecule
         and same_form
         and same_route
-        and row_a["_strength"]
-        and row_b["_strength"]
-        and row_a["_strength"] != row_b["_strength"]
-    ):
-        return W6_DIFFERENT_STRENGTH
-
-    if (
-        same_molecule
-        and same_form
-        and same_route
         and row_a["_brand_prefix"]
         and row_a["_brand_prefix"] == row_b["_brand_prefix"]
         and (
@@ -318,8 +316,29 @@ def _pair_weight(row_a, row_b):
             or strength_within_tolerance(row_a["_strength"], row_b["_strength"], tolerance=0.20)
         )
     ):
-        return W7_BRAND_PREFIX
+        return W6_BRAND_PREFIX
     return None
+
+
+def _strength_keys_match(a: str, b: str) -> bool:
+    """Strength hard gate: exact match required, or both empty (UNSPECIFIED bucket)."""
+    a = (a or "").strip().replace(" ", "")
+    b = (b or "").strip().replace(" ", "")
+    if not a and not b:
+        return True  # both unspecified -> same bucket
+    if not a or not b:
+        return False  # one specified, one not -> different
+    return a == b  # both specified -> must be identical
+
+
+def _salt_keys_match(row_a, row_b) -> bool:
+    """Salt hard gate: after synonym resolution, salts must match exactly."""
+    # _ingredients_syn already contains normalized ingredients with salts resolved
+    # If both have same _ingredients_syn, salts match by definition
+    if row_a["_ingredients_syn"] and row_a["_ingredients_syn"] == row_b["_ingredients_syn"]:
+        return True
+    # If one has ingredients_syn and other doesn't, they don't match
+    return False
 
 
 def generate_edges(df):
