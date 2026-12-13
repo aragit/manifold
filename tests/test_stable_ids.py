@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
 """Permanent regression tests for Phase 4.1 stable ID implementation."""
 
-import sys
-sys.path.insert(0, '/home/mobius/drug_dupp_03/src')
-
 from drug_norm.reseed import (
     _normalize_synonym_ingredients,
     _stable_clinical_concept_id,
@@ -66,7 +63,7 @@ def test_paracetamol_acetaminophen_equivalence():
 
 def test_brand_propagation_from_parsed():
     """Parsed brand should be propagated into product variant output."""
-    with open("/home/mobius/drug_dupp_03/out_v5_phase4_release/product_variants.csv", newline="") as f:
+    with open("/home/mobius/drug_dupp_04/out_v5_phase4_release/product_variants.csv", newline="") as f:
         reader = csv.reader(f)
         headers = next(reader)
         brands = {}
@@ -195,7 +192,7 @@ def test_stable_id_independence():
     """_stable_clinical_concept_id should produce same ID across independent Python processes."""
     code = (
         "import sys\n"
-        "sys.path.insert(0, '/home/mobius/drug_dupp_03/src')\n"
+        "sys.path.insert(0, '/home/mobius/drug_dupp_04/src')\n"
         "from drug_norm.reseed import _stable_clinical_concept_id, _signature_key, _normalize_synonym_ingredients\n"
         "from drug_norm.parser import parse_name, split_ingredients\n"
         "name = 'PARACETAMOL 10mg/1mL INJECTION INTRAVENOUS'\n"

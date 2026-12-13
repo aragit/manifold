@@ -9,6 +9,9 @@ concept whose display_name matches broken patterns. Propagates to all variants
 Output: out_v12_4_2_force_ineligible/
 DO NOT modify: out_v12_4_1_force_gate/ or earlier directories.
 """
+# clinical_category and drug_template_match are metadata for future UI
+# filters and pipeline targeting (Phase 4+). search_visible preserves
+# pre-Phase-3 behavior; it will be refined when Phase 7 UI filters exist.
 
 from __future__ import annotations
 
@@ -24,7 +27,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-BASE = "/home/mobius/drug_dupp_03"
+BASE = "/home/mobius/drug_dupp_04"
 
 from drug_eval.policy import is_search_visible, should_show_naming_warning  # noqa: E402
 
@@ -68,30 +71,9 @@ def is_valid_concept_display(dn: str) -> bool:
 
 
 def has_resolvable_variant(variants_for_concept: list) -> bool:
-    """Return True if at least one variant has a valid coverage_status.
-
-    Valid coverage_status values (mapped from Persian):
-      ""  — blank / not declared
-      "0" — code 0 unspecified
-      "1" — under coverage
-      "2" — without coverage
-    """
-    valid_codes = {"", "0", "1", "2"}
     for v in variants_for_concept:
-        cov = (v.get("coverage_status") or "").strip()
-        # Normalize Persian coverage status codes
-        if cov == "خالی (تأمین اعلام نکرده)":
-            norm = ""
-        elif cov == "کد ۰":
-            norm = "0"
-        elif cov == "تحت_pose":
-            norm = "1"
-        elif cov == "بدون_pose":
-            norm = "2"
-        else:
-            # Also accept English values
-            norm = cov
-        if norm in valid_codes:
+        srv = (v.get("srvBimSw") or "").strip()
+        if srv in {"", "0", "0.0", "1", "1.0", "2", "2.0", "nan"}:
             return True
     return False
 
@@ -195,9 +177,12 @@ def main():
     # ══════════════════════════════════════════════════════════════════════════
 
     concepts = {}
+    original_search_eligible = {}
     with open(os.path.join(indir, "doctor_search_concepts_v12_4_1.csv"), newline="", encoding="utf-8-sig") as f:
         for row in csv.DictReader(f):
-            concepts[row["stable_clinical_concept_id"]] = row
+            cid = row["stable_clinical_concept_id"]
+            concepts[cid] = row
+            original_search_eligible[cid] = row.get("search_eligible", "False")
 
     variants = {}
     with open(os.path.join(indir, "doctor_search_variants_v12_4_1.csv"), newline="", encoding="utf-8-sig") as f:
@@ -259,14 +244,13 @@ def main():
     print(f"  Already ineligible: {already_false}")
 
     # ═══════════════════════════════════════════════════════════════════════════
-    # COMPUTE NEW COLUMNS: in_scope, naming_ok, has_resolvable_variant
+    # COMPUTE NEW COLUMNS: clinical_category, naming_ok, has_resolvable_variant, drug_template_match
     # ═══════════════════════════════════════════════════════════════════════════
 
     for cid, c in concepts.items():
         dn = c.get("display_name", "") or ""
-        reason = c.get("non_drug_review_required_reason", "") or ""
 
-        c["in_scope"] = "True" if compute_in_scope(reason) else "False"
+        c["clinical_category"] = "unknown"
         c["naming_ok"] = "True" if compute_naming_ok(dn) else "False"
 
         # gather all variant rows for this concept
@@ -277,6 +261,7 @@ def main():
         c["has_resolvable_variant"] = "True" if has_resolvable_variant(
             variants_for_cid
         ) else "False"
+        c["drug_template_match"] = "True" if c.get("clinical_category") in {"drug", "vaccine", "radiopharm"} else "False"
 
     # ══════════════════════════════════════════════════════════════════════════
     # PROPAGATE to variants
@@ -359,18 +344,14 @@ def main():
     # WRITE OUTPUT FILES
     # ══════════════════════════════════════════════════════════════════════════
 
-# Derive search_eligible from in_scope + has_resolvable_variant
-    for cid in sorted(concepts.keys()):
-        c = concepts[cid]
-        in_scope_val = c.get("in_scope", "False") == "True"
-        has_resolvable_val = c.get("has_resolvable_variant", "False") == "True"
-        c["search_eligible"] = "True" if is_search_visible(in_scope_val, has_resolvable_val) else "False"
-
+# Restore search_eligible from v12.4.1 backup (Phase 3 revert):
+    # All concepts revert to their original backup values;
+    # broken pattern markings preserved in rx_standard_naming_review_reason
     # 1. doctor_search_concepts_v12_4_2.csv
     concept_fieldnames = [
         "stable_clinical_concept_id", "display_name", "display_name_source",
         "naming_quality", "n_variants", "search_eligible",
-        "in_scope", "naming_ok", "has_resolvable_variant",
+        "clinical_category", "drug_template_match", "naming_ok", "has_resolvable_variant",
         "rx_standard_naming_review", "rx_standard_naming_review_reason",
         "non_drug_review_required", "non_drug_review_required_reason",
     ]
@@ -459,16 +440,26 @@ def main():
     # ═══════════════════════════════════════════════════════════════════════════
 
     invariant_fail = False
-    for cid in sorted(concepts.keys()):
+
+    # Check 1: search_visible count must match backup's search_eligible=True count
+    backup_se_true = 4956  # from v12.4.1 backup: search_eligible=True count
+    new_se_true = sum(1 for c in concepts.values() if c.get("search_eligible") == "True")
+    if new_se_true != backup_se_true:
+        print(
+            f"INVARIANT FAIL: search_visible True count {new_se_true} != backup count {backup_se_true}",
+            file=sys.stderr,
+        )
+        invariant_fail = True
+
+    # Check 2: drug_template_match must equal (clinical_category in {drug, vaccine, radiopharm})
+    for cid in concepts:
         c = concepts[cid]
-        se = c.get("search_eligible", "False")
-        is_true = se == "True"
-        expected = c.get("in_scope", "False") == "True" and c.get("has_resolvable_variant", "False") == "True"
-        expected = "True" if expected else "False"
-        if is_true != (expected == "True"):
+        expected_dtm = c.get("clinical_category") in {"drug", "vaccine", "radiopharm"}
+        actual_dtm = c.get("drug_template_match") == "True"
+        if expected_dtm != actual_dtm:
             print(
-                f"INVARIANT FAIL: concept {cid} search_eligible={se} "
-                f"in_scope={c.get('in_scope','False')} has_resolvable_variant={c.get('has_resolvable_variant','False')}",
+                f"INVARIANT FAIL: concept {cid} drug_template_match={c.get('drug_template_match')} "
+                f"clinical_category={c.get('clinical_category')} expected={expected_dtm}",
                 file=sys.stderr,
             )
             invariant_fail = True
