@@ -1,0 +1,21 @@
+{
+  "version": 3,
+  "source": "out_v12_4_1_force_gate/doctor_search_variants_v12_4_1.csv",
+  "min_occurrences": 10,
+  "note": "v3 output manually curated: 11 ingredient/category false positives removed, 4 single-product brands (L-ARGININE) added manually",
+  "brand_count": 58,
+  "brands": [
+    "BENEMORA", "EURHO VITAL", "JALINOUS", "NORM LIFE", "MAX AVENUE",
+    "OPD PHARMA", "BRONSON", "CENTROVIT", "HI HEALTH", "PERFORMANCE EDGE",
+    "NATURES PLENTY", "STP. PHARMA", "HEALTH AID", "SHARI", "FARMAZIN",
+    "SEPID TEB", "APOVITAL", "ROMINA", "ROYAL LAND", "HEALTH PLUS",
+    "VITABIOTICS", "FISHER KINDER", "LIFEPLAN", "VANA", "AMIVITAL",
+    "KAREN", "REVAGEN", "SANTHEX", "VIVA", "NEXTYLE",
+    "MAGNUM VITAMINS", "VITAWELL", "ZAHRAVI", "HEALTHICA", "ARDENE",
+    "HEALTHAID", "NUTRITRACE", "DAYONIX", "PARSIS", "NUTRALOGY",
+    "BANAFSHEH", "DOOBIS", "LIASHU", "THE ORDINARY", "HEALTH BURST",
+    "BARIVITAL", "VOLUMAXX", "BIO FORMULA NUTRITION", "ROZAVIT", "DIMITER",
+    "RENUZIT", "GLUCK VIT", "GENESTAR", "DRAHURA",
+    "ADVAY", "ADVAY+", "ALAMO", "ALPHABEST"
+  ]
+}

@@ -10,6 +10,7 @@ import pandas as pd
 
 from .name_key import form_qualifiers, normalized_name
 from .parser import parse_name, route_class, split_ingredients, strip_salt
+from .brands import strip_brand_prefix
 from .registry_index import load_registry_index, match_generic_code, normalize_code
 from .scope_override import classify_scope, resolve_category
 
@@ -273,7 +274,10 @@ def _prepare_records(records, coverage, index, signature_to_codes, canonical_id_
     scope_cache = {}
     for record in records:
         name = record["name"]
-        parsed, ingredients = _parsed(name)
+        # Phase 5 (D3): strip brand from name for identity-key computation only.
+        # Original 'name' is preserved for display, provenance, and variant rows.
+        name_for_id, _brand_removed = strip_brand_prefix(name)
+        parsed, ingredients = _parsed(name_for_id)
         # Extract salt information from ingredient_text using strip_salt
         # This ensures salt forms are captured in the clinical concept signature
         ingredient_text = parsed.get("ingredient_text", "")
@@ -315,7 +319,7 @@ def _prepare_records(records, coverage, index, signature_to_codes, canonical_id_
         if registry_code:
             identity_key = ("reg", registry_code, parsed.get("form_base", ""), parsed.get("strength_key", ""), parsed.get("route", ""))
         else:
-            identity_key = ("name", normalized_name(name), fq_key, parsed.get("form_base", ""), parsed.get("strength_key", ""))
+            identity_key = ("name", normalized_name(name_for_id), fq_key, parsed.get("form_base", ""), parsed.get("strength_key", ""))
         complete = bool(
             ingredients
             and parsed.get("strength_key")
