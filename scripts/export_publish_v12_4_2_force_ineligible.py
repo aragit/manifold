@@ -30,6 +30,7 @@ if SCRIPT_DIR not in sys.path:
 BASE = "/home/mobius/drug_dupp_04"
 
 from drug_eval.policy import is_search_visible, should_show_naming_warning  # noqa: E402
+from drug_eval.scope_classifier import classify as _classify_scope
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -250,7 +251,8 @@ def main():
     for cid, c in concepts.items():
         dn = c.get("display_name", "") or ""
 
-        c["clinical_category"] = "unknown"
+        c["clinical_category"] = _classify_scope(dn)
+        c["drug_template_match"] = "True" if c["clinical_category"] in {"drug", "vaccine", "radiopharm"} else "False"
         c["naming_ok"] = "True" if compute_naming_ok(dn) else "False"
 
         # gather all variant rows for this concept
