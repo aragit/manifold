@@ -63,6 +63,14 @@ TRUE_COMBO_SLASH_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Intact combo strength pattern: 2+ strengths joined by "/" (e.g., "5 mg/12.5 mg/2.5 mg")
+INTACT_COMBO_RE = re.compile(
+    r"\d+(?:\.\d+)?\s*(?:mg|g|mcg|µg|ug|IU|iU|mCi|%)\s*/\s*"
+    r"\d+(?:\.\d+)?\s*(?:mg|g|mcg|µg|ug|IU|iU|mCi|%)"
+    r"(?:\s*/\s*\d+(?:\.\d+)?\s*(?:mg|g|mcg|µg|ug|IU|iU|mCi|%))*",
+    re.IGNORECASE,
+)
+
 # Pack size extraction patterns
 PACK_SIZE_END_RE = re.compile(
     r"(?<=\s)(\d+(?:\.\d+)?\s*(?:ML|L|G|KG)\b)(?=\s*(?:SOLUTION|SUSPENSION|SYRUP|"
@@ -113,10 +121,68 @@ def _as_upper(name: str) -> str:
     return (name or "").upper()
 
 
+def _is_valid_intact_combo(s: str) -> bool:
+    """True if s contains an intact combo strength like '5 mg/12.5 mg'
+    bound to the correct number of ingredients, with no duplicate
+    consecutive tokens and balanced parens."""
+    if not s:
+        return False
+    # 1. find a contiguous combo strength segment: two or more
+    #    \d+ unit tokens joined by "/"
+    m = INTACT_COMBO_RE.search(s)
+    if not m:
+        return False
+    # 2. count ingredients in the token before the combo strength
+    head = s[:m.start()].strip()
+    ingredients = [p for p in re.split(r"\s*/\s*", head) if p.strip()]
+    if len(ingredients) < 2:
+        return False
+    # 3. count strengths in the combo
+    strengths = m.group(0).split("/")
+    if len(strengths) != len(ingredients):
+        return False
+    # 4. no duplicate consecutive ingredient tokens
+    for a, b in zip(ingredients, ingredients[1:]):
+        if a.strip().upper() == b.strip().upper():
+            return False
+    # 5. balanced parens in whole string
+    if s.count("(") != s.count(")"):
+        return False
+    return True
+
+
+def _strip_brand_and_package(s: str) -> str:
+    """Remove [BRAND] tokens and trailing package size, keep the
+    ingredient/strength/form/route text untouched."""
+    # remove bracketed brand tokens
+    s = re.sub(r"\[[^\]]*\]", " ", s)
+    # remove trailing package sizes (e.g. " 100 TAB", " 30 mL", " 5 SACHET")
+    s = re.sub(
+        r"\s+\d+(?:\.\d+)?\s*"
+        r"(?:TAB|TABS|CAP|CAPS|mL|ml|L|g|kg|mg|SACHET|AMP|VIAL|PEN|SYRINGE)"
+        r"\s*$",
+        "", s, flags=re.IGNORECASE)
+    # collapse whitespace
+    return re.sub(r"\s+", " ", s).strip()
+
+
 def extract_ingredients_from_raw(raw: str) -> list[dict]:
     """Extract ingredient tokens with strength from a raw product name."""
     ingredients = []
-    parts = [p.strip() for p in raw.split('/')]
+    
+    # Protect intact combo strengths (e.g., "5 mg/12.5 mg/2.5 mg") before splitting
+    protected_raw = raw
+    combo_matches = list(INTACT_COMBO_RE.finditer(raw))
+    for i, m in enumerate(combo_matches):
+        placeholder = f"__COMBO_STRENGTH_{i}__"
+        protected_raw = protected_raw[:m.start()] + placeholder + protected_raw[m.end():]
+    
+    parts = [p.strip() for p in protected_raw.split('/')]
+    
+    # Restore combo strengths in parts
+    for i, m in enumerate(combo_matches):
+        placeholder = f"__COMBO_STRENGTH_{i}__"
+        parts = [p.replace(placeholder, m.group(0)) for p in parts]
 
     for part in parts:
         if not part:
@@ -162,6 +228,11 @@ def rebuild_display_name_with_combo(
     """
     if '/' not in original_product_name:
         return current_display_name, False
+
+    # NEW: if the raw input is already a valid intact combo, preserve it.
+    if _is_valid_intact_combo(original_product_name):
+        cleaned = _strip_brand_and_package(original_product_name)
+        return cleaned, False
 
     # Check if it's a dosing-rate/form slash
     if DOSING_SLASH_RE.search(original_product_name):
