@@ -91,7 +91,7 @@ def split_strength_and_pack(text):
             chains.append((m.start(), m.end(), m.group("chain"), comps))
     res = {
         "strength": None, "pack": None, "strength_span": None, "first_qty_pos": None,
-        "flags": [], "strength_raw": None, "pack_raw": None,
+        "flags": [], "strength_raw": None, "pack_raw": None, "pack_span": None,
     }
     has_active = False
     for _s, _e, _raw, _c in chains:
@@ -130,13 +130,17 @@ def split_strength_and_pack(text):
             res["strength"] = info
             res["strength_raw"] = raw
             res["strength_span"] = (s, e)
-        else:
-            pack_candidates.append((s, raw, comps))
+        elif only_product_size:
+            # Only genuine product-size chains (volume/dose, or standalone mass)
+            # are pack candidates. A further active-ingredient quantity (e.g. a
+            # second "2%" strength) must not be mistaken for a pack size.
+            pack_candidates.append((s, e, raw, comps))
     if pack_candidates:
-        _s, raw, comps = pack_candidates[-1]
+        _s, _e, raw, comps = pack_candidates[-1]
         if len(comps) == 1:
             v, u = comps[0]
             info = _unit_info(u)
             res["pack"] = (v, info[0] if info else u.lower())
             res["pack_raw"] = raw
+            res["pack_span"] = (_s, _e)
     return res

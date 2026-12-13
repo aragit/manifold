@@ -19,6 +19,30 @@ from .text_norm import clean_name, fnum
 from .units import split_strength_and_pack
 
 
+def remove_pack_from_name(name, pack_raw):
+    """Remove a recognised pack-size substring from a display name.
+
+    The pack chain (e.g. "100 mL") is located case-insensitively anywhere in the
+    name and removed, provided it is a standalone quantity (not part of a
+    strength ratio such as "125 mg/5mL"). Whitespace and dangling separators are
+    normalised afterwards. Returns the original name when no match is found.
+    """
+    if not name or not pack_raw:
+        return name
+    parts = [re.escape(p) for p in str(pack_raw).split()]
+    if not parts:
+        return name
+    pattern = r"\s*".join(parts)
+    match = re.search(r"(?<![A-Za-z0-9/])" + pattern + r"(?![A-Za-z0-9/])", name, re.I)
+    if not match:
+        return name
+    cleaned = name[: match.start()] + " " + name[match.end():]
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    cleaned = re.sub(r"\s+([,;])", r"\1", cleaned)
+    return cleaned.strip(" -,/")
+
+
+
 def normalise_form(form_raw):
     """Return (form_key, form_base, release_flags). Coating qualifiers are ignored."""
     f = form_raw.upper()
@@ -112,7 +136,8 @@ def parse_name(raw):
         "name_clean": name, "brand_tag": "", "pattern": "unparsed", "ingredient_text": "", "ingredients": (),
         "ingredient_full": (), "salts": (), "form_raw": "", "form_key": "", "form_base": "", "route": "",
         "strength_kind": "", "strength_key": "", "strengths": (), "per": None, "conc_mg_per_ml": None,
-        "pack": None, "pack_key": "", "head_text": "", "flags": [], "has_ingredient": False, "antigens": (),
+        "pack": None, "pack_key": "", "pack_raw": None, "name_no_pack": name,
+        "head_text": "", "flags": [], "has_ingredient": False, "antigens": (),
     }
     if not name:
         out["flags"].append("empty_name")
@@ -159,6 +184,7 @@ def parse_name(raw):
             "strength": None, "pack": None, "strength_raw": None, "pack_raw": None,
             "first_qty_pos": None, "flags": [],
         }
+    gram_strength = None
     # FIX: Gram/kg units (e.g. "1 g", "5 kg") are frequently treated as product
     # sizes by split_strength_and_pack instead of strengths. Fallback extraction
     # for standalone quantity+unit patterns in head or tail text.
@@ -178,6 +204,7 @@ def parse_name(raw):
             info = _unit_info(unit_text.upper())
             if info:
                 strength_in = "head" if m_head else "tail"
+                gram_strength = (value, info[0])
                 sp = {
                     "strength": {
                         "strengths": [(value, info[0])],
@@ -192,7 +219,17 @@ def parse_name(raw):
                     "first_qty_pos": m.start(),
                     "flags": [],
                 }
-    pack = sp_head["pack"] or sp_tail["pack"]
+    if sp_head["pack"]:
+        pack, pack_raw = sp_head["pack"], sp_head["pack_raw"]
+    elif sp_tail["pack"]:
+        pack, pack_raw = sp_tail["pack"], sp_tail["pack_raw"]
+    else:
+        pack, pack_raw = None, None
+    # A standalone gram/kg quantity that was reclassified as strength must not
+    # also be counted as a pack size (otherwise the strength is stripped from
+    # the display name).
+    if pack and gram_strength and pack == gram_strength:
+        pack, pack_raw = None, None
     out["flags"] += sp_head.get("flags", []) + sp_tail.get("flags", [])
     if sp["strength"]:
         st = sp["strength"]
@@ -205,6 +242,10 @@ def parse_name(raw):
     if pack:
         out["pack"] = pack
         out["pack_key"] = f"{pack[0]}{pack[1]}"
+        out["pack_raw"] = pack_raw
+        # Remove the pack size from the display name so it does not leak into
+        # the clinical concept name (pack identity belongs to the variant row).
+        out["name_no_pack"] = remove_pack_from_name(name, pack_raw)
     if strength_in == "head":
         ing_txt = head[: sp_head["first_qty_pos"]].strip(" -,/")
         out["pattern"] = "canonical"

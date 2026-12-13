@@ -33,6 +33,48 @@ def is_brand(token: str) -> bool:
     return bool(token) and token.upper() in _brand_set()
 
 
+# A token that is a bare dosage quantity: number, optional unit, optional
+# "/denominator" chain (e.g. "125MG/5ML", "100mL", "400MG/5ML", "3", "500mg").
+_DOSAGE_TOKEN_RE = re.compile(
+    r"^\d+(?:[.,]\d+)?\s*(?:MG|MCG|G|KG|ML|L|IU|%)?"
+    r"(?:\s*/\s*\d+(?:[.,]\d+)?\s*(?:MG|MCG|G|KG|ML|L|IU|%)?)?$",
+    re.I,
+)
+# Trailing dosage-form / descriptor words that are not part of a brand name.
+_DESCRIPTOR_TOKENS = {
+    "POWDER", "FOR", "SUSP", "SUSPENSION", "SOLUTION", "SYRUP", "TABLET",
+    "TABLETS", "CAPSULE", "CAPSULES", "SHELF", "LIFE", "YEAR", "YEARS",
+    "ORAL", "TOPICAL", "INJECTION", "CREAM", "OINTMENT", "GEL", "DROPS",
+}
+
+
+def strip_brand_dosage(brand: str) -> str:
+    """Strip trailing dosage/strength information from a brand string.
+
+    Examples:
+        "AMORAX 125MG/5ML"                       -> "AMORAX"
+        "AMORAX 250MG SHELF LIFE 3 YEARS"        -> "AMORAX"
+        "AMORAX® 400MG/5ML POWDER FOR SUSP"      -> "AMORAX®"
+        "AMORAX"                                  -> "AMORAX"
+
+    Only *trailing* tokens are removed; leading/embedded brand words are kept.
+    Returns the original string unchanged if nothing dosage-like is found.
+    """
+    if not brand or not isinstance(brand, str):
+        return brand or ""
+    tokens = brand.split()
+    while tokens:
+        last = tokens[-1]
+        descriptor = last.strip(".,()[]®™").upper()
+        if _DOSAGE_TOKEN_RE.match(last) or descriptor in _DESCRIPTOR_TOKENS:
+            tokens.pop()
+        else:
+            break
+    cleaned = " ".join(tokens).strip(" -,/")
+    return cleaned or brand
+
+
+
 def strip_brand_prefix(name: str) -> tuple[str, str]:
     """Strip brand from a drug name.
 

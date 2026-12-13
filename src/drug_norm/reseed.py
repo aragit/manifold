@@ -10,7 +10,7 @@ import pandas as pd
 
 from .name_key import form_qualifiers, normalized_name
 from .parser import parse_name, route_class, split_ingredients, strip_salt
-from .brands import strip_brand_prefix
+from .brands import strip_brand_dosage, strip_brand_prefix
 from .registry_index import load_registry_index, match_generic_code, normalize_code
 from .scope_override import classify_scope, resolve_category
 
@@ -331,6 +331,7 @@ def _prepare_records(records, coverage, index, signature_to_codes, canonical_id_
             **record,
             "parsed": parsed,
             "ingredients": tuple(ingredients),
+            "display_name": parsed.get("name_no_pack") or name,
             "fq": fq,
             "stable_clinical_concept_id": stable_clinical_concept_id,
             "fq_key": fq_key,
@@ -396,13 +397,13 @@ def _canonical_search(members, category):
 
 
 def _preferred_name(members):
-    counts = Counter(member["name"] for member in members)
+    counts = Counter(member.get("display_name") or member["name"] for member in members)
     return sorted(counts.items(), key=lambda item: (-item[1], item[0].casefold(), item[0]))[0][0]
 
 
 def _representative(members, preferred_name):
     for member in members:
-        if member["name"] == preferred_name:
+        if (member.get("display_name") or member["name"]) == preferred_name:
             return member
     return sorted(members, key=lambda row: row["ws"])[0]
 
@@ -658,6 +659,7 @@ def build_reseed(
         brand = row["parsed"].get("brand", "") or _bracket_brand(row["name"])
         if not brand and row["registry_generic_code"]:
             brand = registry_brand(row["registry_generic_code"])
+        brand = strip_brand_dosage(brand)
         variant_rows.append({
             "canonical_id": row["canonical_id"],
             "clinical_concept_id": row["clinical_concept_id"],
