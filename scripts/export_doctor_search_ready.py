@@ -18,7 +18,7 @@ import hashlib
 import json
 from collections import defaultdict
 
-BASE = "/home/mobius/drug_dupp_03"
+BASE = "/home/mobius/drug_dupp_04"
 MAPPING_PATH = os.path.join(BASE, "out_v5_phase4_release", "mapping.csv")
 # Prefer clinical_concepts_named from phase5 naming layer
 NAMED_PATH = os.path.join(BASE, "out_v5_phase5", "clinical_concepts_named.csv")

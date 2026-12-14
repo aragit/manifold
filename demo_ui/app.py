@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Interactive before/after demo for the Tamin drug normalization pipeline."""
 
-import json
 import re
 import sqlite3
 from pathlib import Path
@@ -10,7 +9,6 @@ import pandas as pd
 import streamlit as st
 
 DEMO_DIR = Path(__file__).resolve().parent
-# UPDATED: Pointing to the new v13 database
 DB_PATH = DEMO_DIR / "demo_v13.db"
 
 ORIGINAL_ROWS = "59,368"
@@ -27,8 +25,6 @@ CATEGORY_BADGES = {
     "food": "🟡 Food",
     "unknown": "⚪ Unknown",
 }
-
-NON_BRAND_BRACKET_TOKENS = {"IU", "PFU"}
 
 st.set_page_config(
     page_title="Tamin Before & After",
@@ -54,6 +50,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+
 @st.cache_data(show_spinner=False)
 def load_tables():
     if not DB_PATH.exists():
@@ -61,76 +58,73 @@ def load_tables():
             f"{DB_PATH.name} was not found. Run `python generate_demo_db_v13.py` inside demo_ui first."
         )
     with sqlite3.connect(DB_PATH) as connection:
-        # Map the actual demo_v13.db schema to what the UI expects
-        old = pd.read_sql_query("""
-            SELECT ws_srv_code as tamin_wsSrvCode, 
-                   name as raw_tamin_name, 
-                   g_srv_code as gSrvCode, 
-                   coverage_text as category 
-            FROM dirty_data
-        """, connection)
-        
-        master = pd.read_sql_query("""
-            SELECT concept_id as canonical_id, 
-                   preferred_name, 
-                   strength, 
-                   clinical_category as category, 
-                   is_searchable, 
-                   '' as aliases,
-                   concept_id as parent_concept_id
+        # "old" / dirty side
+        old = pd.read_sql_query(
+            """
+            SELECT 
+                v.ws_code                 AS tamin_wsSrvCode,
+                COALESCE(v.original_product_name, '') AS raw_tamin_name,
+                ''                        AS gSrvCode,
+                c.clinical_category       AS category
+            FROM variants v
+            JOIN concepts c ON c.concept_id = v.concept_id
+            """,
+            connection,
+        )
+
+        # master / clean concepts
+        master = pd.read_sql_query(
+            """
+            SELECT 
+                concept_id                AS canonical_id,
+                preferred_name,
+                strength,
+                clinical_category         AS category,
+                is_searchable,
+                ''                        AS aliases,
+                concept_id                AS parent_concept_id
             FROM concepts
-        """, connection)
-        
-        mapping = pd.read_sql_query("""
-            SELECT ws_srv_code as tamin_wsSrvCode, 
-                   concept_id as canonical_id 
+            """,
+            connection,
+        )
+
+        # mapping: ws → concept + brand + pack + coverage
+        mapping = pd.read_sql_query(
+            """
+            SELECT 
+                ws_code                   AS tamin_wsSrvCode,
+                concept_id                AS canonical_id,
+                COALESCE(brand, '')       AS brand,
+                COALESCE(pack_size, '')   AS pack_size,
+                COALESCE(coverage_text, '') AS coverage_text,
+                COALESCE(original_product_name, '') AS original_product_name
             FROM variants
-        """, connection)
+            """,
+            connection,
+        )
+
     return old, master, mapping
 
-@st.cache_data(show_spinner=False)
-def build_parent_lookup(mapping):
-    if "parent_concept_id" not in mapping.columns:
-        return {
-            str(canonical_id): str(canonical_id)
-            for canonical_id in mapping["canonical_id"].dropna().unique()
-        }
 
-    lookup = {}
-    for canonical_id, parent_id in zip(
-        mapping["canonical_id"], mapping["parent_concept_id"]
+def clean_brand(brand: str, original_name: str) -> str:
+    """Return a clean brand name or 'Generic'."""
+    b = (brand or "").strip()
+    if not b:
+        return "Generic"
+
+    # Looks like a full product name → try to extract real brand from [BRAND]
+    upper = b.upper()
+    if (
+        len(b) > 25
+        or any(w in upper for w in ["MG", "CAPSULE", "TABLET", "RELEASE", "ORAL", "VENLAFAXINE", "SUSTAINED"])
     ):
-        canonical_id = str(canonical_id)
-        parent_id = str(parent_id).strip()
-        if canonical_id not in lookup or (not lookup[canonical_id] and parent_id):
-            lookup[canonical_id] = parent_id or canonical_id
-    return lookup
+        m = re.search(r"\[([^\]]+)\]", original_name or "")
+        if m:
+            return m.group(1).strip().title()
+        return "Generic"
 
-def strength_regex(strength):
-    text = str(strength).strip()
-    if not text:
-        return None
-    parts = []
-    for character in text:
-        if character.isalpha():
-            parts.append(r"\s*" + re.escape(character))
-        elif character.isspace():
-            parts.append(r"\s*")
-        else:
-            parts.append(re.escape(character))
-    return "".join(parts)
+    return b
 
-def base_name_without_strength(preferred_name, strength):
-    pattern = strength_regex(strength)
-    name = str(preferred_name)
-    if pattern:
-        name = re.sub(pattern, " ", name, count=1, flags=re.IGNORECASE)
-    name = re.sub(r"\s+", " ", name).strip()
-    return name or str(preferred_name)
-
-def extract_brand(raw_name):
-    match = re.search(r"\[([^\]]+)\]", str(raw_name))
-    return match.group(1).strip().title() if match else "Generic"
 
 def matches_all_tokens(text_series, tokens):
     mask = pd.Series(True, index=text_series.index)
@@ -140,16 +134,10 @@ def matches_all_tokens(text_series, tokens):
         )
     return mask
 
-def extract_strength(raw_name):
-    match = re.search(
-        r"(\d+(?:\.\d+)?\s*(?:mg|g|ml|mcg|kg|iu|%|l)\b)",
-        str(raw_name),
-        flags=re.IGNORECASE,
-    )
-    return match.group(1) if match else "—"
 
 def category_badge(category):
     return CATEGORY_BADGES.get(str(category).strip().lower(), "⚪ Unknown")
+
 
 def render_old(old, key_prefix, compact=False, default_value=None):
     if compact:
@@ -161,7 +149,6 @@ def render_old(old, key_prefix, compact=False, default_value=None):
             "appear exactly as they do in the source data."
         )
 
-    # FIXED: Replaced laggy st.selectbox with st.text_input for instant filtering
     query = st.text_input(
         "Search raw Tamin rows",
         value=default_value or "",
@@ -171,17 +158,17 @@ def render_old(old, key_prefix, compact=False, default_value=None):
     st.markdown("<br>", unsafe_allow_html=True)
 
     if not query:
-        results = old.head(50) # Show top 50 by default
+        results = old.head(50)
         st.info("Showing first 50 raw rows. Type above to search the 59,368 rows.")
     else:
         tokens = query.split()
         mask = matches_all_tokens(old["raw_tamin_name"], tokens)
         results = old[mask]
-        
+
         if results.empty:
             st.info("No raw rows found.")
             return
-            
+
         st.error(
             f"Search matches {len(results)} raw Tamin row(s). "
             "The same product may still be split across brands, strengths, or casing."
@@ -208,7 +195,7 @@ def render_new(master, mapping, old, key_prefix, compact=False, default_query=""
         "Search unified catalog by drug",
         value=default_query,
         key=f"{key_prefix}_new_search",
-        placeholder="e.g., ACETAMINOPHEN, L-ARGININE, ABIRATERONE",
+        placeholder="e.g., ACETAMINOPHEN, L-ARGININE, VENLAFAXINE",
     ).strip()
     st.caption("Results update when you press Enter.")
     st.markdown("<br>", unsafe_allow_html=True)
@@ -217,43 +204,61 @@ def render_new(master, mapping, old, key_prefix, compact=False, default_query=""
         st.info("Type a drug name and press Enter to search.")
         return
 
-    searchable = master[master["is_searchable"].astype(str).str.upper().isin(["TRUE", "1"])]
+    searchable = master[
+        master["is_searchable"].astype(str).str.upper().isin(["TRUE", "1"])
+    ]
     tokens = query.split()
     name_match = matches_all_tokens(searchable["preferred_name"], tokens)
-    
-    # In demo_v13.db aliases column is empty, so we only match on name for now
     results = searchable[name_match]
 
     if results.empty:
         st.info("No drugs found.")
         return
 
-    concept_count = len(results)
-    st.success(
-        f"Search for '{query}' returned {concept_count} unified concepts."
-    )
+    st.success(f"Search for '{query}' returned {len(results)} unified concepts.")
 
     for _, row in results.iterrows():
         with st.container(border=True):
             st.markdown(f"### {row['preferred_name']}")
-            badge = category_badge(row['category'])
-            
+            badge = category_badge(row["category"])
             st.caption(f"ID: `{row['canonical_id']}` · Category: {badge}")
-            st.markdown(f"**Strength:** {row['strength'] if row['strength'] else 'Not parsed'}")
-            
-            # Show mapped raw variants
-            mapped_codes = mapping.loc[
-                mapping["canonical_id"] == row["canonical_id"], "tamin_wsSrvCode"
-            ].tolist()
-            raw = old[old["tamin_wsSrvCode"].isin(mapped_codes)].copy()
-            
-            with st.expander(f"Show Mapped Tamin Codes ({len(raw)})"):
-                if raw.empty:
-                    st.caption("No mapped Tamin codes found.")
-                    continue
-                raw["brand"] = raw["raw_tamin_name"].map(extract_brand)
+            st.markdown(
+                f"**Strength:** {row['strength'] if row['strength'] else 'Not parsed'}"
+            )
+
+            # All variants belonging to this concept
+            mapped = mapping[mapping["canonical_id"] == row["canonical_id"]].copy()
+
+            if mapped.empty:
+                st.caption("No mapped Tamin codes found.")
+                continue
+
+            # Clean brand column
+            mapped["Brand"] = [
+                clean_brand(b, o)
+                for b, o in zip(mapped["brand"], mapped["original_product_name"])
+            ]
+
+            display = mapped[
+                [
+                    "tamin_wsSrvCode",
+                    "Brand",
+                    "pack_size",
+                    "coverage_text",
+                    "original_product_name",
+                ]
+            ].rename(
+                columns={
+                    "tamin_wsSrvCode": "Tamin Code",
+                    "pack_size": "Package Size",
+                    "coverage_text": "Coverage",
+                    "original_product_name": "Original Name",
+                }
+            )
+
+            with st.expander(f"Show Brands / Codes / Packages ({len(display)})"):
                 st.dataframe(
-                    raw[["tamin_wsSrvCode", "raw_tamin_name", "brand"]],
+                    display,
                     hide_index=True,
                     use_container_width=True,
                 )
@@ -264,13 +269,13 @@ def main():
     mode = st.sidebar.radio(
         "Choose a system",
         ["Old System", "New System", "Side-by-Side"],
-        index=2, # Default to Side-by-Side
+        index=2,
     )
     st.sidebar.markdown("---")
     st.sidebar.caption(
         "Full dataset: 59,368 raw Tamin rows, and 42,060 unified concepts."
     )
-    
+
     try:
         old, master, mapping = load_tables()
     except FileNotFoundError as exc:
@@ -299,7 +304,7 @@ def main():
                 old,
                 "compare",
                 compact=True,
-                default_value="L-ARGININE",
+                default_value="VENLAFAXINE",
             )
         with right:
             render_new(
@@ -308,8 +313,9 @@ def main():
                 old,
                 "compare",
                 compact=True,
-                default_query="L-ARGININE",
+                default_query="VENLAFAXINE",
             )
+
 
 if __name__ == "__main__":
     main()

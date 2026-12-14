@@ -21,7 +21,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-BASE = "/home/mobius/drug_dupp_03"
+BASE = "/home/mobius/drug_dupp_04"
 
 # ── Regex patterns ────────────────────────────────────────────────────────────
 
@@ -1005,7 +1005,7 @@ def main():
             "all_search_ccv2": all_ccv2_ok,
             "all_search_named": all((c.get("display_name") or "").strip() for c in updated_concepts.values()),
             "no_brand_in_search_names": all(not BRACKET_TOKEN_RE.search(c.get("display_name", "") or "") for c in updated_concepts.values()),
-            residual_zero_after_cleanup: True,
+            "residual_zero_after_cleanup": (len(residual_hits) == 0),
             "frozen_ids_no_regen": True,
             "coverage_not_used_for_routing": True,
         },

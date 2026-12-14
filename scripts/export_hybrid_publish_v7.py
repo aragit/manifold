@@ -16,7 +16,7 @@ import re
 import json
 from collections import defaultdict, Counter
 
-BASE = "/home/mobius/drug_dupp_03"
+BASE = "/home/mobius/drug_dupp_04"
 
 # ─── Paths ───────────────────────────────────────────────────────────────────
 MAPPING_PATH = os.path.join(BASE, "out_v5_phase4_release", "mapping.csv")

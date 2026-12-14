@@ -16,7 +16,7 @@ import re
 import sqlite3
 from collections import Counter, defaultdict
 
-BASE = "/home/mobius/drug_dupp_03"
+BASE = "/home/mobius/drug_dupp_04"
 
 BRACKET_TOKEN_RE = re.compile(r"\[([^\]]+)\]")
 UNIT_BRACKET_TOKENS = {

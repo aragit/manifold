@@ -25,7 +25,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-BASE = "/home/mobius/drug_dupp_03"
+BASE = "/home/mobius/drug_dupp_04"
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -614,9 +614,16 @@ def main():
     # PASS 3: Propagate flags + catalog rebuild
     # ══════════════════════════════════════════════════════════════════════════
 
-print("\n--- Pass 3: Propagate flags + catalog rebuild ---")
-concepts, catalog_rows = pass3_propagate_and_catalog(concepts, variants, mapping, originals_by_cid, concept_var_cids)
-print(f"  Concepts propagated, catalog rows: {len(catalog_rows)}")
+    # Build concept -> WS codes for Pass 3 catalog rebuild
+    concept_var_cids = defaultdict(list)
+    for ws, v in variants.items():
+        cid = v.get("stable_clinical_concept_id", "")
+        if cid:
+            concept_var_cids[cid].append(ws)
+
+    print("\n--- Pass 3: Propagate flags + catalog rebuild ---")
+    concepts, catalog_rows = pass3_propagate_and_catalog(concepts, variants, mapping, originals_by_cid, concept_var_cids)
+    print(f"  Concepts propagated, catalog rows: {len(catalog_rows)}")
 
     # ══════════════════════════════════════════════════════════════════════════
     # WRITE OUTPUT FILES
@@ -751,9 +758,9 @@ print(f"  Concepts propagated, catalog rows: {len(catalog_rows)}")
                                 if c.get("search_eligible") == "True"
                                 and "missing_numeric_strength" in str(
                                     c.get("rx_standard_naming_review_reason", "")))
-    broken_combo_eligible = sum(1 for c in concepts.values()
+    broken_combo_eligible = sum(1 for cid, c in concepts.items()
                                 if c.get("search_eligible") == "True"
-                                and is_broken_combo(c, concepts, variants, originals_by_cid))
+                                and is_broken_combo(cid, concepts, variants, originals_by_cid))
 
     # Check Ampicillin 1g (WS 00080)
     ampicillin_00080_eligible = False
